@@ -133,7 +133,9 @@ function render(background) {
   root.className = screen === 'signin' ? 'signin' : '';
   if (screen !== 'house') { if (!background) root.innerHTML = VIEWS[screen](); return; }
   const r = route();
-  if (r === 'add') { if (!background) openAdd(); return; }
+  if (r === 'add') { if (!background) root.innerHTML = VIEWS.choose(); return; }
+  if (r === 'add-one') { if (!background) openAdd(); return; }
+  if (r === 'add-many') { if (!background) openMany(); return; }
   if (r === 'household') { if (background && root.contains(document.activeElement) && document.activeElement.matches('input')) return;
     if (!background) loadHousehold(); root.innerHTML = VIEWS.household(); return; }
   if (r.startsWith('item-')) {
@@ -181,6 +183,11 @@ const VIEWS = {
 <button class="btn wide" data-do="recheck">Check again</button>
 <button class="btn line wide" data-do="signout">Use a different Google account</button></main>`,
 
+  choose: () => `<header><a class="link" style="color:var(--green)" href="#">Cancel</a><h1>Add items</h1></header>
+<main class="pad" style="padding-top:8px;gap:14px">
+<a class="choice" href="#add-one"><b>One item</b><span>Name, place and date on one screen.</span></a>
+<a class="choice" href="#add-many"><b>Several items</b><span>Type a whole list, then add it all at once.</span></a></main>`,
+
   home() {
     const left = items.map(i => ({ ...i, d: daysLeft(i) }));
     const soon = left.filter(i => i.d >= 0 && i.d <= SOON_DAYS).length, gone = left.filter(i => i.d < 0).length;
@@ -202,7 +209,7 @@ const VIEWS = {
 <div class="sum"><div class="big">${loaded ? soon : '–'}</div><div><b>to use in the next ${SOON_DAYS} days</b><span>${gone} expired, ${items.length} in the kitchen</span></div></div></header>
 <div class="tabs">${[['all', 'All'], ['fresh', 'Perishable'], ['long', 'Long shelf life']].map(([k, l]) =>
       `<button data-do="filter" data-k="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div>
-<main>${list}</main><footer><a class="btn" href="#add">Add item</a></footer>`;
+<main>${list}</main><footer><a class="btn" href="#add">Add items</a></footer>`;
   },
 
   item(i) {
@@ -238,7 +245,7 @@ ${isOwner() ? `<form id="invite" class="field"><label for="em">Invite someone</l
 // ---------- Add an item ----------
 const QUICK = [['3 days', 3], ['1 week', 7], ['2 weeks', 14], ['1 month', 0, 1], ['6 months', 0, 6], ['1 year', 0, 12]];
 function openAdd() {
-  root.innerHTML = `<header><a class="link" style="color:var(--green)" href="#">Cancel</a><h1>Add an item</h1></header>
+  root.innerHTML = `<header><a class="link" style="color:var(--green)" href="#add">Back</a><h1>Add one item</h1></header>
 <main class="pad" style="padding-top:8px"><form id="add" style="display:contents">
 <div class="field"><label for="nm">What is it?</label><input class="in" id="nm" maxlength="80" placeholder="e.g. Paneer" autocomplete="off" required></div>
 <div class="field"><span class="label">Where does it go?</span><div class="grid">${PLACES.map((p, k) => `<button type="button" data-do="place" data-k="${p}" aria-pressed="${!k}">${p}</button>`).join('')}</div></div>
@@ -253,6 +260,35 @@ function showKind() {
   root.querySelectorAll('[data-do=quick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === v));
   $('#kind').innerHTML = isDate(v) ? `This goes under <b>${typeFor(today(), v) === 'fresh' ? 'Perishable' : 'Long shelf life'}</b>. Anything good for ${PERISHABLE_DAYS} days or less counts as perishable.` : 'Pick the date on the package.';
 }
+
+// ---------- Add several items ----------
+function openMany() {
+  root.innerHTML = `<header><a class="link" style="color:var(--green)" href="#add">Back</a><h1>Add several items</h1></header>
+<main style="padding-top:4px"><form id="many"><p class="note">Empty lines are skipped. A new line copies the place and date from the one before it.</p>
+<div id="lines"></div><button type="button" class="btn line wide" data-do="line" style="margin-top:16px">Add another line</button>
+<p class="err" role="alert" style="margin-top:12px"></p></form></main>
+<footer><button class="btn" form="many" disabled>Add items</button></footer>`;
+  for (let k = 0; k < 3; k++) addLine();
+}
+function addLine() {
+  const box = $('#lines'), prev = box.lastElementChild, n = box.children.length + 1;
+  const place = prev?.querySelector('[data-m=place]').value || 'Fridge', when = prev?.querySelector('[data-m=when]').value || '1 week';
+  const date = prev?.querySelector('[data-m=date]').value || '';
+  box.insertAdjacentHTML('beforeend', `<div class="lineitem">
+<input class="in" data-m="name" maxlength="80" placeholder="Item ${n}" aria-label="Item ${n} name" autocomplete="off" enterkeyhint="next">
+<div class="two"><select class="in" data-m="place" aria-label="Item ${n} place">${PLACES.map(p => `<option${p === place ? ' selected' : ''}>${p}</option>`).join('')}</select>
+<select class="in" data-m="when" aria-label="Item ${n} expires in">${[...QUICK.map(q => q[0]), 'Pick a date'].map(q => `<option${q === when ? ' selected' : ''}>${q}</option>`).join('')}</select></div>
+<input class="in" type="date" data-m="date" aria-label="Item ${n} expiry date" value="${esc(date)}"${when === 'Pick a date' ? '' : ' hidden'}></div>`);
+  return box.lastElementChild;
+}
+const lines = () => [...root.querySelectorAll('.lineitem')].map(el => {
+  const get = m => el.querySelector(`[data-m=${m}]`).value.trim(), q = QUICK.find(x => x[0] === get('when'));
+  return { el, name: get('name'), place: get('place'), expires: q ? plus(q[1], q[2]) : get('date') };
+}).filter(l => l.name);
+function countLines() { const n = lines().length, b = root.querySelector('[form=many]'); b.disabled = !n; b.textContent = n ? `Add ${plural(n, 'item')}` : 'Add items'; }
+const addItem = (name, place, expires) => save(addDoc(itemsRef(), { name, place, expires, qty: 1, type: typeFor(today(), expires),
+  status: 'active', source: 'manual', addedOn: today(), addedBy: firstName(), addedAt: serverTimestamp(), doneAt: null }));
+
 const firstName = () => (user.displayName || email()).split(/[ @]/)[0];
 
 // ---------- Household ----------
@@ -308,6 +344,7 @@ const DO = {
   },
   place(b) { root.querySelectorAll('[data-do=place]').forEach(x => x.setAttribute('aria-pressed', x === b)); },
   quick(b) { $('#ex').value = b.dataset.k; showKind(); },
+  line() { addLine().querySelector('input').focus(); },
   async cancel(b) { b.disabled = true; try { await deleteDoc(doc(db, 'invites', b.dataset.id)); sentInvites = sentInvites.filter(e => e !== b.dataset.id); render(true); } catch (e) { b.disabled = false; toast(problem(e)); } },
   async remove(b) {
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again'; return; }
@@ -319,7 +356,17 @@ const DO = {
     try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast(url); } }
 };
 root.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b); });
-root.addEventListener('input', e => { if (e.target.id === 'ex') showKind(); });
+root.addEventListener('input', e => { if (e.target.id === 'ex') showKind(); if (e.target.dataset.m) countLines(); });
+root.addEventListener('change', e => {
+  if (e.target.dataset.m !== 'when') return;
+  const d = e.target.closest('.lineitem').querySelector('[data-m=date]'); d.hidden = e.target.value !== 'Pick a date';
+});
+// Return jumps to the next line instead of submitting a half-typed list.
+root.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.target.dataset.m !== 'name') return;
+  e.preventDefault(); if (!e.target.value.trim()) return;
+  (e.target.closest('.lineitem').nextElementSibling || addLine()).querySelector('input').focus();
+});
 
 // Item details save as soon as a line is changed.
 root.addEventListener('change', e => {
@@ -346,9 +393,15 @@ root.addEventListener('submit', async e => {
     const name = $('#nm').value.trim(), expires = $('#ex').value;
     if (!name) { err.textContent = 'Type a name first.'; return; }
     if (!isDate(expires)) { err.textContent = 'Pick an expiry date.'; return; }
-    save(addDoc(itemsRef(), { name, place: $('[data-do=place][aria-pressed=true]').dataset.k, expires, qty: 1, type: typeFor(today(), expires),
-      status: 'active', source: 'manual', addedOn: today(), addedBy: firstName(), addedAt: serverTimestamp(), doneAt: null }));
+    addItem(name, $('[data-do=place][aria-pressed=true]').dataset.k, expires);
     home(); toast('Added ' + name); return;
+  }
+  if (form.id === 'many') {
+    const all = lines(), bad = all.find(l => !isDate(l.expires));
+    if (!all.length) return;
+    if (bad) { err.textContent = `Pick a date for ${bad.name}.`; bad.el.querySelector('[data-m=date]').focus(); return; }
+    all.forEach(l => addItem(l.name, l.place, l.expires));
+    home(); toast(`Added ${plural(all.length, 'item')}`); return;
   }
   btn.disabled = true;
   try {
